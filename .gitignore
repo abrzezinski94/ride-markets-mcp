@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+*.tgz
+*.log
+.DS_Store
+
+# secrets: never commit a wallet or env file
+.env
+.env.*
+!.env.example
+wallet.json
+id.json
+*keypair*.json
+*.json.key

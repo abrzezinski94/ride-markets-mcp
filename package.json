@@ -1,0 +1,60 @@
+{
+  "name": "ride-markets-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for trading on Ride Markets (ride.markets) from AI agents. Runs locally and signs with your own wallet file.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "solana",
+    "ride-markets",
+    "trading",
+    "ai-agent"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/abrzezinski94/ride-markets-mcp.git"
+  },
+  "homepage": "https://github.com/abrzezinski94/ride-markets-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/abrzezinski94/ride-markets-mcp/issues"
+  },
+  "type": "module",
+  "bin": {
+    "ride-markets-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "SECURITY.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
+    "prepare": "npm run build",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@realms-today/sowell-governance": "^0.6.0",
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0",
+    "bs58": "^6.0.0",
+    "tweetnacl": "^1.0.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.18",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
