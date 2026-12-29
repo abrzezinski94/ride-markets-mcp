@@ -1,0 +1,57 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.abrzezinski94/ride-markets-mcp",
+  "description": "Trade on Ride Markets (Solana) from an AI agent with a local wallet. Checks every tx before signing.",
+  "repository": {
+    "url": "https://github.com/abrzezinski94/ride-markets-mcp",
+    "source": "github"
+  },
+  "version": "0.1.1",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "ride-markets-mcp",
+      "version": "0.1.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "RIDE_KEYPAIR_PATH",
+          "description": "Path to the agent wallet (Solana keypair JSON). Without it only read tools work.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "filepath"
+        },
+        {
+          "name": "RIDE_MAX_BOND_USD",
+          "description": "Largest bond one ride may lock, in USD (default 50).",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "RIDE_MAX_TRADE_USD",
+          "description": "Largest trade one ride may ask a vault for, in USD (default 1000).",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "RIDE_READ_ONLY",
+          "description": "true to never sign anything.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "boolean"
+        },
+        {
+          "name": "SOLANA_RPC_URL",
+          "description": "Your Solana RPC URL (https). The public RPC is rate-limited.",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}
