@@ -30,6 +30,8 @@ export interface FundMarket {
   bondMint?: string;
   minBondAtoms?: string;
   maxBondAtoms?: string;
+  /** Unverified coins this vault takes anyway (operator-checked). */
+  bypassMints?: string[];
 }
 
 /** A vault open_ride can use. */
@@ -43,6 +45,10 @@ export interface MarketsResponse {
 export interface FundLimits {
   concurrentRemaining: number;
   remaining: number;
+  /** Rides on an unverified coin this wallet has left today (allowlisted wallets only). */
+  unverifiedRemaining?: number;
+  /** The unverified allowance needs no extra signature. */
+  unverifiedUngated?: boolean;
   usd?: {
     bindingLayer: string | null;
     layers: Record<string, { availableAtoms: string }>;
@@ -96,6 +102,27 @@ export interface LimitsResponse {
   limits: Record<string, FundLimits>;
 }
 
+/** A Jupiter-verified coin from /api/token-lookup. */
+export interface VerifiedToken {
+  mint: string;
+  symbol: string;
+  name: string;
+  /** Which field matched the query; older API versions leave it out. */
+  matchedOn?: "symbol" | "name" | "mint" | (string & {});
+}
+
+export interface TokenLookupResponse {
+  query: string;
+  kind: "mint" | "symbol" | (string & {});
+  matches: VerifiedToken[];
+  truncated?: boolean;
+}
+
+export interface NftAccessResponse {
+  access: Record<string, boolean>;
+  tiers?: Record<string, number>;
+}
+
 export interface PostResult<T> {
   status: number;
   retryAfter: string | null;
@@ -131,6 +158,7 @@ const FundMarketSchema: z.ZodType<FundMarket> = z.looseObject({
   bondMint: optional(z.string()),
   minBondAtoms: optional(atomString),
   maxBondAtoms: optional(atomString),
+  bypassMints: optional(z.array(z.string())),
 });
 
 const MarketsSchema: z.ZodType<MarketsResponse> = z.looseObject({
@@ -141,6 +169,8 @@ const MarketsSchema: z.ZodType<MarketsResponse> = z.looseObject({
 const FundLimitsSchema: z.ZodType<FundLimits> = z.looseObject({
   concurrentRemaining: z.number(),
   remaining: z.number(),
+  unverifiedRemaining: optional(z.number()),
+  unverifiedUngated: optional(z.boolean()),
   usd: optional(
     z.looseObject({
       bindingLayer: z.string().nullable(),
@@ -150,6 +180,23 @@ const FundLimitsSchema: z.ZodType<FundLimits> = z.looseObject({
 });
 
 const LimitsSchema = z.looseObject({ limits: z.record(z.string(), FundLimitsSchema) });
+
+const VerifiedTokenSchema: z.ZodType<VerifiedToken> = z.looseObject({
+  mint: z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/),
+  symbol: z.string(),
+  name: z.string(),
+  matchedOn: optional(z.string()),
+});
+const TokenLookupSchema: z.ZodType<TokenLookupResponse> = z.looseObject({
+  query: z.string(),
+  kind: z.string(),
+  matches: z.array(VerifiedTokenSchema),
+  truncated: optional(z.boolean()),
+});
+const NftAccessSchema: z.ZodType<NftAccessResponse> = z.looseObject({
+  access: z.record(z.string(), z.boolean()),
+  tiers: optional(z.record(z.string(), z.number())),
+});
 
 const TxBlobSchema: z.ZodType<TxBlob> = z.looseObject({
   label: z.string(),
@@ -343,6 +390,16 @@ export class RideApi {
     if (params.proven) q.set("proven", "1");
     const s = q.toString();
     return this.getJson(`/api/funds/limits${s ? `?${s}` : ""}`, LimitsSchema);
+  }
+
+  /** Jupiter-verified coins named by a symbol/name (exact) or at a mint. */
+  tokenLookup(q: string): Promise<TokenLookupResponse> {
+    return this.getJson(`/api/token-lookup?q=${encodeURIComponent(q)}`, TokenLookupSchema);
+  }
+
+  /** Which NFT-gated vaults this wallet holds the NFT for (an absent vault is not gated). */
+  nftAccess(wallet: string): Promise<NftAccessResponse> {
+    return this.getJson(`/api/funds/nft-access?wallet=${encodeURIComponent(wallet)}`, NftAccessSchema);
   }
 
   build(body: object, idempotencyKey: string): Promise<PostResult<BuildResponse>> {

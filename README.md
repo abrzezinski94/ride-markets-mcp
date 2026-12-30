@@ -22,7 +22,7 @@ The private key never leaves the process. Every transaction the Ride API builds 
    chmod 600 ~/.config/ride-mcp/wallet.json
    ```
 
-   Fund it with a little SOL for network fees (about 0.03 SOL per ride) and USDC for the bond.
+   Send it a little SOL for network fees (about 0.05 SOL is plenty) and USDC on Solana for the stake (the "bond"). This server can't swap or buy USDC.
 
 2. Add the server to your MCP client.
 
@@ -31,7 +31,7 @@ The private key never leaves the process. Every transaction the Ride API builds 
    ```bash
    claude mcp add ride-markets \
      -e RIDE_KEYPAIR_PATH=~/.config/ride-mcp/wallet.json \
-     -e RIDE_MAX_BOND_USD=20 -e RIDE_MAX_TRADE_USD=200 \
+     -e RIDE_MAX_BOND_USD=25 -e RIDE_MAX_TRADE_USD=250 \
      -- npx -y ride-markets-mcp
    ```
 
@@ -45,8 +45,8 @@ The private key never leaves the process. Every transaction the Ride API builds 
          "args": ["-y", "ride-markets-mcp"],
          "env": {
            "RIDE_KEYPAIR_PATH": "~/.config/ride-mcp/wallet.json",
-           "RIDE_MAX_BOND_USD": "20",
-           "RIDE_MAX_TRADE_USD": "200"
+           "RIDE_MAX_BOND_USD": "25",
+           "RIDE_MAX_TRADE_USD": "250"
          }
        }
      }
@@ -76,15 +76,18 @@ Only set `RIDE_EXTRA_VAULTS` or `RIDE_API_URL` from a source you trust: they cha
 
 | Tool | What it does | Signs |
 |---|---|---|
-| `wallet_info` | Wallet address, SOL and USDC balances, the caps. | nothing |
+| `wallet_info` | Wallet address, SOL and USDC balances, the caps, and `canRide`: what to add before the first ride. | nothing |
+| `find_vault` | Start here. Takes a coin as the user said it (symbol like `BONK`, name, address, or a pump.fun / Jupiter / Birdeye / Solscan link) and lists the vaults that could trade it for this wallet, best first: can it open now (or `whyNot`), stake, estimated trade, the drop that loses the whole stake, room left, and `openArgs` for `open_ride`. | nothing |
 | `list_vaults` | Vaults and their rules: who can ride, tokens, bond range, trade per $1 of bond, profit share. | nothing |
-| `check_room` | Whether a vault has room for a new ride on a token for this wallet. | nothing |
+| `check_room` | Whether this wallet can open a ride on one vault and coin now, and if not, why (`whyNot`). | nothing |
 | `open_ride` | Opens a ride: locks the bond, the vault buys the token. | 3 or 4 transactions, each checked first |
 | `get_ride` | Stage, the vault's trade P&L, pending close, whether exit levels are set, and what the claim returns. | nothing |
 | `my_rides` | Rides a wallet made, read from chain. | nothing |
 | `set_stop_loss_take_profit` | Sets, changes or removes exit levels; Ride's resolver sells when one is hit. | a text message, no transaction |
 | `close_ride` | Asks Ride to sell an open ride now. | a text message, no transaction |
 | `claim_stake` | After a ride finishes, returns the bond (minus any loss and fee) to the wallet. | 1 transaction, built locally |
+
+**Coin names are matched safely.** A symbol picks a coin only when exactly one Jupiter-verified coin has that ticker. Several matches, a match on the name only, or no verified match means the agent must ask the user (or for the coin's address). Pair links (Dexscreener, GeckoTerminal, Photon) are refused because they point at a pool, not the coin. Every answer repeats the coin's address so the user can check it.
 
 `open_ride` needs an `idempotencyKey`: a UUID the agent makes once per ride and reuses for every retry, so a timeout never opens a second ride. Every error carries a `code` the agent can act on.
 

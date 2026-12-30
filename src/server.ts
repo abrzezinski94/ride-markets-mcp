@@ -26,6 +26,8 @@ import { levelToken, setExit } from "./rides/exit.js";
 import { myRides } from "./rides/list.js";
 import { openRide } from "./rides/open.js";
 import { rideStatus } from "./rides/status.js";
+import { evaluateVault, rankVaults } from "./match.js";
+import { checkIsMint, resolveToken, shortMint } from "./token.js";
 import { usd } from "./units.js";
 import { VERSION } from "./version.js";
 
@@ -38,13 +40,23 @@ const MAX_RIDE_SECS = 14 * 86_400;
 const DEFAULT_MY_RIDES = 20;
 
 const INSTRUCTIONS =
-  "Ride Markets (ride.markets): spot trading on Solana with vault money. A rider locks a small USDC bond, " +
-  "a vault buys the token with a bigger trade, and the rider keeps a share of the profit. A loss comes out of " +
-  "the bond first, and then Ride takes 10% of the bond that is left; on a profit Ride takes 10% of the rider's " +
-  "profit share. Flow: list_vaults -> check_room -> open_ride -> (set_stop_loss_take_profit) -> get_ride -> " +
-  "(close_ride) -> after it finishes, claim_stake. Amounts are real money on Solana mainnet. Always tell the user " +
-  "the vault, token, bond and the estimated trade size (bond x tradePerBondUsd from list_vaults; the build sets " +
-  "the exact size) before calling open_ride, and get their OK.";
+  "Ride Markets (ride.markets): spot trading on Solana with vault money. A rider locks a small USDC stake (the " +
+  "inputs and some messages call it the bond: same thing), a vault buys the coin with a bigger trade, and the rider " +
+  "keeps a share of the profit. A loss comes out of the stake first, and then Ride takes 10% of the stake that is " +
+  "left; on a profit Ride takes 10% of the rider's profit share. Amounts are real money on Solana mainnet.\n" +
+  "How to help a user:\n" +
+  "1. wallet_info first: canRide says whether the wallet can ride and what to add (USDC for the stake, SOL for fees).\n" +
+  "2. Pass whatever the user said about the coin (symbol, name, address or link) to find_vault. Never type a coin " +
+  "address from memory. If find_vault returns needsChoice, ask the user which coin. (list_vaults browses vaults; " +
+  "check_room rechecks one vault.)\n" +
+  "3. \"$10\" from a user means the stake, not the trade. The vault's trade is several times bigger.\n" +
+  "4. Before open_ride, read back: coin (symbol + mintShort), vault, stake, estimated trade (tradeUsd), the drop " +
+  "that loses the whole stake (stakeGoneAtDropPct) and the ride length. Get an explicit yes.\n" +
+  "5. open_ride with find_vault's openArgs, periodSecs and a new idempotencyKey. If it times out or an error says " +
+  "to resume, call again with the SAME key and resume: true. If the error is start_new_ride, use a new key. If Ride " +
+  "refused (for example no room or a bad input), fix the input instead of resuming.\n" +
+  "6. After opening, offer set_stop_loss_take_profit for an automatic exit. Later: my_rides / get_ride to follow, " +
+  "close_ride to sell early, claim_stake after a ride finishes.";
 
 /** Progress notifications, when the client asked for them (lets it extend its timeout). */
 function progressFor(extra: Extra): ((message: string) => void) | undefined {
@@ -128,6 +140,24 @@ function vaultView(f: FundMarket, withMints = false) {
   };
 }
 
+/** What the wallet needs before its first ride, in plain words. */
+function canRideView(funds: FundMarket[] | null, sol: number, usdc: number, cfg: Config, canSign: boolean) {
+  if (cfg.readOnly) return { ok: false, missing: ["This server is read-only (RIDE_READ_ONLY): it can't open rides."] };
+  if (!canSign) {
+    return { ok: false, missing: ["No signing wallet: set RIDE_KEYPAIR_PATH to a readable Solana keypair file (an address alone can't sign)."] };
+  }
+  if (!funds) return { ok: null, cheapestStakeUsd: null, missing: ["Could not load Ride's vaults just now; try wallet_info again."] };
+  const mins = (funds ?? [])
+    .filter(isAgentUsable)
+    .map((f) => usd(f.minBondAtoms))
+    .filter((v): v is number => v !== undefined && v <= cfg.maxBondUsd);
+  const cheapest = mins.length ? Math.min(...mins) : undefined;
+  const missing: string[] = [];
+  if (sol < cfg.minSol) missing.push(`Add about ${Math.round((cfg.minSol - sol + 0.01) * 1000) / 1000} SOL for network fees.`);
+  if (cheapest !== undefined && usdc < cheapest) missing.push(`Add $${Math.round((cheapest - usdc) * 100) / 100} USDC: the smallest stake is $${cheapest}.`);
+  return { ok: missing.length === 0 && cheapest !== undefined, cheapestStakeUsd: cheapest ?? null, missing };
+}
+
 export function createServer(cfg: Config = loadConfig()): McpServer {
   const api = new RideApi(cfg);
   const conn = new Connection(cfg.rpcUrl, "confirmed");
@@ -150,14 +180,22 @@ export function createServer(cfg: Config = loadConfig()): McpServer {
           return {
             wallet: null,
             readOnly: cfg.readOnly,
-            note: w.error ? `Wallet could not be loaded: ${w.error}` : "No wallet set (RIDE_KEYPAIR_PATH). Read-only tools still work.",
+            note: w.error
+              ? `Wallet could not be loaded: ${w.error}`
+              : "No wallet set (RIDE_KEYPAIR_PATH). Read-only tools still work. To ride: make a Solana keypair file, set " +
+                "RIDE_KEYPAIR_PATH to it, then send USDC (for the stake) and about 0.05 SOL (for fees) on Solana to its " +
+                "address. This server can't swap or buy USDC.",
           };
         }
-        const { sol, usdc } = await balances(conn, publicKey(w.address, "Wallet"));
+        const [{ sol, usdc }, markets] = await Promise.all([
+          balances(conn, publicKey(w.address, "Wallet")),
+          api.markets().catch(() => null),
+        ]);
         return {
           wallet: w.address,
           sol,
           usdc,
+          canRide: canRideView(markets?.funds ?? null, sol, usdc, cfg, !!cfg.keypairPath && !w.error),
           readOnly: cfg.readOnly,
           ...(w.error ? { walletFileError: w.error } : {}),
           maxBondUsd: cfg.maxBondUsd,
@@ -189,46 +227,146 @@ export function createServer(cfg: Config = loadConfig()): McpServer {
       }),
   );
 
+  /** Everything evaluateVault needs for one coin, in a fixed small number of requests. */
+  async function vaultContext(mint: string, verifiedHint?: boolean | null) {
+    const ws = walletStatus(cfg);
+    const wallet = ws.address ?? undefined;
+    const canSign = !!cfg.keypairPath && !ws.error && !cfg.readOnly;
+    const markets = await api.markets();
+    const usable = markets.funds.filter(isAgentUsable);
+    const [plain, proven, bal, nft, verified] = await Promise.all([
+      api.limits({ wallet, mint }).catch(() => null),
+      wallet && usable.some(needsWalletSession) ? api.limits({ wallet, mint, proven: true }).catch(() => null) : null,
+      // An RPC hiccup skips the wallet checks (open_ride checks again) instead of failing the read.
+      wallet ? balances(conn, publicKey(wallet, "Wallet")).catch(() => undefined) : undefined,
+      wallet && usable.some((f) => nonHolderDivisor(f) > 1n) ? api.nftAccess(wallet).catch(() => null) : null,
+      verifiedHint !== undefined
+        ? verifiedHint
+        : api
+            .tokenLookup(mint)
+            .then((r) => r.matches.some((m) => m.mint === mint))
+            .catch(() => null),
+    ]);
+    // Session vaults count rides in the signed bucket: never fall back to the plain one for them.
+    const limitsFor = (fund: FundMarket) => (needsWalletSession(fund) && wallet ? proven : plain)?.limits[fund.fundKey];
+    const check = (fund: FundMarket, bondUsd?: number) =>
+      evaluateVault({
+        fund,
+        mint,
+        deniedMints: markets.deniedMints,
+        limits: limitsFor(fund),
+        verified,
+        // NFT unknown (no wallet, or the check failed): null quotes the smaller trade and the bigger trade's drop.
+        holdsNft: nft === null || nft === undefined ? (wallet ? null : false) : nft.access[fund.fundKey] === true,
+        wallet: bal ? { sol: bal.sol, usdcAtoms: bal.usdcAtoms } : undefined,
+        canSign,
+        cfg,
+        bondUsd,
+      });
+    return { markets, usable, wallet, bal, verified, check, limitsFor };
+  }
+
+  server.registerTool(
+    "find_vault",
+    {
+      title: "Find a vault for a coin",
+      description:
+        "Start here when the user names a coin. Takes what the user said (a symbol like BONK, a name, the coin's " +
+        "address, or a pump.fun / Jupiter / Birdeye / Solscan link) and returns the coin it means plus every vault " +
+        "that could trade it for this wallet, best first: can it open now (or whyNot), stake, estimated trade, the " +
+        "drop that loses the whole stake, profit share and room left. A symbol only picks a coin when exactly one " +
+        "Jupiter-verified coin has it; otherwise needsChoice lists them and you must ask the user. Read the coin " +
+        "(symbol + mintShort) back to the user before opening. Pass openArgs to open_ride.",
+      inputSchema: {
+        token: z.string().min(1).max(300).describe("What the user said: symbol, name, coin address (mint) or a link to the coin"),
+        bondUsd: z.number().positive().optional().describe("Stake in USDC the user wants to put in. Leave out for each vault's minimum."),
+      },
+      annotations: READ,
+    },
+    ({ token, bondUsd }) =>
+      run(async () => {
+        const res = await resolveToken(api, conn, token);
+        if ("needsChoice" in res) return { needsChoice: res.needsChoice, message: res.message, vaults: [] };
+        const t = res.token;
+        const ctx = await vaultContext(t.mint, t.verified);
+        const rows = rankVaults(ctx.usable.map((f) => ctx.check(f, bondUsd)));
+        const best = rows.find((r) => r.canOpenNow);
+        const notUsable = ctx.markets.funds.length - ctx.usable.length;
+        return {
+          token: t,
+          ...(t.verified === false
+            ? { tokenNote: "Not Jupiter-verified: most vaults refuse it. Make sure this is the coin the user means." }
+            : t.verified === null
+              ? { tokenNote: "Could not check whether this coin is Jupiter-verified just now; try again in a minute." }
+              : t.mintChecked === false
+                ? { tokenNote: "Could not confirm on Solana that this address is a coin (RPC busy); Ride checks it again at open." }
+                : {}),
+          wallet: ctx.wallet ? { address: ctx.wallet, usdc: ctx.bal?.usdc ?? null, sol: ctx.bal?.sol ?? null } : null,
+          vaults: rows,
+          notUsableCount: notUsable,
+          ...(best
+            ? {
+                openArgs: { vault: best.vault, mint: t.mint, ...(bondUsd !== undefined ? { bondUsd } : {}) },
+                nextStep:
+                  `Tell the user: ${t.symbol ?? t.mintShort} (${t.mintShort}) on ${best.vault}, stake $${best.stakeUsd}, ` +
+                  `trade about $${best.tradeUsd}, a ${best.stakeGoneAtDropPct}% drop loses the whole stake. Ask how long ` +
+                  "the ride should run (if Ride refuses the length, its error gives minKpiSecs / maxKpiSecs), get a yes, then " +
+                  "call open_ride with openArgs, periodSecs and a new idempotencyKey.",
+              }
+            : {
+                noVaultReason: rows.length
+                  ? "No vault can open this ride right now; see whyNot on each vault."
+                  : "No vault this server can use is taking rides right now.",
+              }),
+        };
+      }),
+  );
+
   server.registerTool(
     "check_room",
     {
       title: "Check room",
       description:
-        "How much room a vault has for a new ride on a token for this wallet: rides left today, open slots, and " +
-        "dollar room. Advisory: open_ride checks again.",
+        "Whether this wallet can open a ride on one vault and coin right now, and if not, why (whyNot): rides left " +
+        "in the vault's rate window, open slots on the coin, dollar room, wallet USDC/SOL, verified status and this " +
+        "server's caps. Also the estimated trade for the stake. Advisory: open_ride checks again. To compare vaults " +
+        "for a coin, use find_vault instead.",
       inputSchema: {
-        vault: vaultKey.describe("Vault key from list_vaults"),
-        mint: address.describe("Token mint address"),
+        vault: vaultKey.describe("Vault key from list_vaults or find_vault"),
+        mint: address.describe("Coin address (mint)"),
+        bondUsd: z.number().positive().optional().describe("Stake in USDC; leave out for the vault minimum"),
       },
       annotations: READ,
     },
-    ({ vault, mint }) =>
+    ({ vault, mint, bondUsd }) =>
       run(async () => {
-        const m = await api.markets();
-        const fund = findFund(m, vault);
-        const wallet = walletStatus(cfg).address ?? undefined;
-        const l = (await api.limits({ wallet, mint, proven: needsWalletSession(fund) })).limits[vault];
-        if (!l) throw new RideError(`No limits returned for ${vault}.`, "limits_unavailable");
-        const room = bindingRoomAtoms(l);
+        const mintChecked = await checkIsMint(conn, mint);
+        const ctx = await vaultContext(mint);
+        const fund = findFund(ctx.markets, vault);
+        const lim = ctx.check(fund, bondUsd);
+        const raw = ctx.limitsFor(fund);
+        if (!raw) throw new RideError(`No limits returned for ${vault}.`, "limits_unavailable");
+        const room = bindingRoomAtoms(raw);
         const floor = minRideTradeAtoms(fund);
         const tokenAllowed = anyToken(fund) || fund.allowedMints.includes(mint);
-        const tokenBlocked = m.deniedMints.includes(mint);
+        const tokenBlocked = ctx.markets.deniedMints.includes(mint);
         return {
           vault,
+          mintShort: shortMint(mint),
+          canOpenNow: lim.canOpenNow,
+          whyNot: lim.whyNot,
+          stakeUsd: lim.stakeUsd,
+          tradeUsd: lim.tradeUsd,
+          stakeGoneAtDropPct: lim.stakeGoneAtDropPct,
           tokenAllowed,
           tokenBlocked,
-          ridesLeft: l.remaining,
-          openSlotsOnToken: l.concurrentRemaining,
+          tokenVerified: ctx.verified,
+          ...(mintChecked ? {} : { mintChecked: false }),
+          ridesLeft: raw.remaining,
+          openSlotsOnToken: raw.concurrentRemaining,
           dollarRoomUsd: room !== undefined ? usd(room) : null,
           minRideTradeUsd: usd(floor),
-          canOpenNow:
-            tokenAllowed &&
-            !tokenBlocked &&
-            isAgentUsable(fund) &&
-            l.remaining > 0 &&
-            l.concurrentRemaining > 0 &&
-            (room === undefined || floor === undefined || room >= floor),
-          raw: l,
+          raw,
         };
       }),
   );
@@ -303,7 +441,18 @@ export function createServer(cfg: Config = loadConfig()): McpServer {
       run(async () => {
         const w = wallet ?? walletStatus(cfg).address;
         if (!w) throw new RideError("No wallet given and none set (RIDE_KEYPAIR_PATH).", "no_wallet");
-        return myRides(conn, publicKey(w, "Wallet"), limit ?? DEFAULT_MY_RIDES);
+        try {
+          return await myRides(conn, publicKey(w, "Wallet"), limit ?? DEFAULT_MY_RIDES);
+        } catch (e) {
+          // web3.js wraps any getProgramAccounts failure as "failed to get accounts owned by program".
+          if (/accounts owned by program|getProgramAccounts|secondary indexes|method not found|-32601/i.test(errorMessage(e))) {
+            throw new RideError(
+              "This RPC does not allow the scan my_rides needs (getProgramAccounts). Set SOLANA_RPC_URL to your own RPC (a free Helius key works). get_ride still works with a proposalPk.",
+              "rpc_no_gpa",
+            );
+          }
+          throw e;
+        }
       }),
   );
 

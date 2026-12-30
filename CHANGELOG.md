@@ -4,6 +4,27 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.2]
+
+### Added
+
+- `find_vault`: give a coin the way the user said it (symbol, name, address or
+  link) and get the vaults that could trade it for this wallet, best first, with
+  `canOpenNow` / `whyNot`, stake, estimated trade, the drop that loses the whole
+  stake, room left and ready `openArgs`. Symbols resolve only to a single
+  Jupiter-verified ticker match (needs Ride API `/api/token-lookup`).
+- `check_room`: `whyNot`, `stakeUsd`, `tradeUsd`, `stakeGoneAtDropPct`, `tokenVerified`.
+- `wallet_info`: `canRide` (what to add before the first ride).
+
+### Changed
+
+- `check_room.canOpenNow` is stricter: it now also needs a signing wallet with
+  enough USDC and SOL, a verified coin (or the vault's exception), room for the
+  estimated trade, and this server's caps. The room-only fields are unchanged.
+- Trade estimates use the size Ride actually gives wallets without a vault's NFT.
+- `my_rides` explains when the RPC refuses the scan (`rpc_no_gpa`).
+- Server instructions rewritten as a step-by-step checklist for agents.
+
 ## [0.1.1]
 
 ### Added

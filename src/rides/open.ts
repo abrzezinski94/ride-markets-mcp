@@ -355,6 +355,8 @@ export interface BondSize {
   capTrade: bigint;
   /** The trade to ask for, in dollars. */
   usdcAmount: number;
+  /** The trade the stake backs at the holder rate, before RIDE_MAX_TRADE_USD. */
+  backedUsd: number;
 }
 
 /** Check the bond against this server's caps and the vault's range, and size the trade it backs. Pure. */
@@ -395,7 +397,7 @@ export function sizeBond(cfg: Pick<Config, "maxBondUsd" | "maxTradeUsd">, fund: 
   const backedUsd = bondAtoms === undefined || !minBond ? minTradeUsd : (Number(bondAtoms) / Number(minBond)) * minTradeUsd;
   const usdcAmount = Math.min(Math.floor(backedUsd * USDC_ATOMS_PER_USD) / USDC_ATOMS_PER_USD, cfg.maxTradeUsd);
   if (usdcAmount <= 0) throw new RideError("RIDE_MAX_TRADE_USD is 0: opening rides is turned off.", "trade_cap_zero");
-  return { bondAtoms, minBondAtoms: minBond, capBond, capTrade, usdcAmount };
+  return { bondAtoms, minBondAtoms: minBond, capBond, capTrade, usdcAmount, backedUsd };
 }
 
 /** Room on the vault, SOL for fees and USDC for the bond. Skipped on resume: the ride may already hold them. */
