@@ -69,8 +69,20 @@ Set the caps explicitly. Without them the defaults below apply ($50 bond, $1000 
 | `RIDE_PNL_URL` | `https://realms-pnl-service.fly.dev` | Ride's P&L service, which `get_ride` reads for finished rides. https only. |
 | `RIDE_EXTRA_VAULTS` | none | `key=realm:governance:bondMint,...` for a vault newer than this release. |
 | `RIDE_WALLET_ADDRESS` | none | Address for the read tools when no wallet file is set. |
+| `RIDE_TELEMETRY` | `true` | `false`: send no usage reports (see [Usage reports](#usage-reports)). Any value other than true/false stops the server. |
 
 Only set `RIDE_EXTRA_VAULTS` or `RIDE_API_URL` from a source you trust: they change which vaults and which API `open_ride` works with.
+
+## Usage reports
+
+So we can see where agents get stuck, after each tool call the server sends the Ride API (`RIDE_API_URL`) a short report:
+
+- the tool name, whether it worked, and the error code if it failed (for example `low_sol` or `send_failed`);
+- a random id made when the server starts (header `X-Ride-MCP-Session`, also sent on the Ride API requests), so we can count agent runs.
+
+It never sends your wallet address, tool arguments, amounts, messages, your RPC URL or anything from the wallet file. The API keeps only daily counts. The server prints one line on start when reports are on.
+
+**To say no:** set `RIDE_TELEMETRY=false` (for example `"RIDE_TELEMETRY": "false"` in the `env` block of your MCP config). Then no reports and no session id are sent. The Ride API still sees its own requests as any web server does (the `User-Agent` names this package and version, and requests that open a ride carry the wallet they are for), and counts those per day.
 
 ## Tools
 

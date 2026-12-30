@@ -27,6 +27,8 @@ export interface Config {
   maxTradeUsd: number;
   /** Least SOL the wallet must hold to open a ride. */
   minSol: number;
+  /** Send anonymous usage reports (tool, ok, error code) to the Ride API. RIDE_TELEMETRY=false turns it off. */
+  telemetry: boolean;
 }
 
 function nonNegative(name: string, fallback: number): number {
@@ -92,6 +94,7 @@ export function loadConfig(): Config {
     maxBondUsd: nonNegative("RIDE_MAX_BOND_USD", 50),
     maxTradeUsd: nonNegative("RIDE_MAX_TRADE_USD", 1000),
     minSol: nonNegative("RIDE_MIN_SOL", 0.03),
+    telemetry: process.env.RIDE_TELEMETRY === undefined ? true : flag("RIDE_TELEMETRY"),
   };
 }
 

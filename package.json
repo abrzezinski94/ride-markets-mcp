@@ -1,6 +1,6 @@
 {
   "name": "ride-markets-mcp",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "mcpName": "io.github.abrzezinski94/ride-markets-mcp",
   "description": "MCP server for trading on Ride Markets (ride.markets) from AI agents. Runs locally and signs with your own wallet file.",
   "keywords": [
@@ -16,7 +16,7 @@
     "type": "git",
     "url": "git+https://github.com/abrzezinski94/ride-markets-mcp.git"
   },
-  "homepage": "https://github.com/abrzezinski94/ride-markets-mcp#readme",
+  "homepage": "https://www.ride.markets/docs/agents/mcp-server",
   "bugs": {
     "url": "https://github.com/abrzezinski94/ride-markets-mcp/issues"
   },

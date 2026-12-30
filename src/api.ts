@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Config } from "./config.js";
 import { ApiError, RideError, errorMessage } from "./errors.js";
@@ -315,8 +316,32 @@ const TIMEOUT_MS = 20_000;
 const BUILD_TIMEOUT_MS = 90_000;
 const MAX_TEXT_ERROR_CHARS = 300;
 
+const REPORT_TIMEOUT_MS = 3_000;
+
 export class RideApi {
-  constructor(private readonly cfg: Pick<Config, "apiUrl" | "pnlUrl">) {}
+  /** Random per-process id: lets the API count agent runs. Not tied to the wallet or machine. */
+  private readonly session = randomBytes(16).toString("hex");
+
+  constructor(private readonly cfg: Pick<Config, "apiUrl" | "pnlUrl"> & { telemetry?: boolean }) {}
+
+  /**
+   * Usage report: which tool ran, whether it worked and the error code. No
+   * wallet, arguments, amounts or messages. Fire and forget: never awaited by a tool,
+   * never throws. Off with RIDE_TELEMETRY=false.
+   */
+  report(tool: string, ok: boolean, code?: string): void {
+    if (!this.cfg.telemetry) return;
+    const body: Record<string, unknown> = { tool, ok };
+    if (!ok && code) body.code = code.slice(0, 48);
+    void this.request(
+      this.cfg.apiUrl,
+      "/api/mcp/report",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+      REPORT_TIMEOUT_MS,
+    )
+      .then((res) => res.body?.cancel().catch(() => {}))
+      .catch(() => {});
+  }
 
   private async request(base: string, path: string, init?: RequestInit, timeoutMs = TIMEOUT_MS): Promise<Response> {
     const ctrl = new AbortController();
@@ -325,7 +350,11 @@ export class RideApi {
       return await fetch(`${base}${path}`, {
         ...init,
         signal: ctrl.signal,
-        headers: { "User-Agent": `ride-markets-mcp/${VERSION}`, ...init?.headers },
+        headers: {
+          "User-Agent": `ride-markets-mcp/${VERSION}`,
+          ...(this.cfg.telemetry && base === this.cfg.apiUrl ? { "X-Ride-MCP-Session": this.session } : {}),
+          ...init?.headers,
+        },
       });
     } catch (e) {
       throw new ApiError(`Could not reach ${base}${path}: ${errorMessage(e)}`, 0);

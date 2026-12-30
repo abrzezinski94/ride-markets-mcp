@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { flag, loadConfig, loadKeypair, serviceUrl } from "../src/config.js";
 import { ApiError, GuardError, RideError, errorCode } from "../src/errors.js";
 import { testConfig } from "./helpers.js";
@@ -75,4 +75,20 @@ describe("every tool error has a code", () => {
     [new Error("rpc down"), "internal"],
     ["thrown string", "internal"],
   ])("%s", (e, code) => expect(errorCode(e)).toBe(code));
+});
+
+describe("RIDE_TELEMETRY", () => {
+  const saved = process.env.RIDE_TELEMETRY;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.RIDE_TELEMETRY;
+    else process.env.RIDE_TELEMETRY = saved;
+  });
+  it("is on by default, off with false, and a typo stops the server", () => {
+    delete process.env.RIDE_TELEMETRY;
+    expect(loadConfig().telemetry).toBe(true);
+    process.env.RIDE_TELEMETRY = "false";
+    expect(loadConfig().telemetry).toBe(false);
+    process.env.RIDE_TELEMETRY = "nah";
+    expect(() => loadConfig()).toThrow(/RIDE_TELEMETRY/);
+  });
 });

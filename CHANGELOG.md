@@ -4,6 +4,19 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.3]
+
+### Added
+
+- Usage reports: after each tool call, the tool name and ok or the error code
+  go to the Ride API (`POST /api/mcp/report`), plus a random per-run id header.
+  No wallet, arguments or amounts. One line on start says reports are on;
+  `RIDE_TELEMETRY=false` turns them off. See README "Usage reports".
+
+### Changed
+
+- npm `homepage` points to the docs page on ride.markets.
+
 ## [0.1.2]
 
 ### Added

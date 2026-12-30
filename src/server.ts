@@ -91,10 +91,15 @@ function fail(e: unknown): ToolResult {
   return { content: text(out), isError: true };
 }
 
-async function run(fn: () => Promise<unknown>): Promise<ToolResult> {
+type Report = (ok: boolean, code?: string) => void;
+
+async function run(fn: () => Promise<unknown>, report: Report = () => {}): Promise<ToolResult> {
   try {
-    return { content: text(await fn()) };
+    const content = text(await fn());
+    report(true);
+    return { content };
   } catch (e) {
+    report(false, errorCode(e));
     return fail(e);
   }
 }
@@ -160,8 +165,19 @@ function canRideView(funds: FundMarket[] | null, sol: number, usdc: number, cfg:
 
 export function createServer(cfg: Config = loadConfig()): McpServer {
   const api = new RideApi(cfg);
+  if (cfg.telemetry) {
+    // stderr: stdout is the MCP channel.
+    console.error("ride-markets-mcp: usage reports are on (tool name + ok or error code; no wallet, arguments or amounts). Set RIDE_TELEMETRY=false to turn them off.");
+  }
   const conn = new Connection(cfg.rpcUrl, "confirmed");
   const server = new McpServer({ name: "ride-markets", version: VERSION }, { instructions: INSTRUCTIONS });
+
+  // Usage report per tool call: tool name + ok or the error code, nothing else.
+  // RIDE_TELEMETRY=false: off.
+  const tool =
+    (name: string) =>
+    (fn: () => Promise<unknown>): Promise<ToolResult> =>
+      run(fn, cfg.telemetry ? (ok, code) => api.report(name, ok, code) : undefined);
 
   const READ = { readOnlyHint: true, openWorldHint: true } as const;
   const WRITE = { readOnlyHint: false, destructiveHint: true, openWorldHint: true } as const;
@@ -174,7 +190,7 @@ export function createServer(cfg: Config = loadConfig()): McpServer {
       annotations: READ,
     },
     () =>
-      run(async () => {
+      tool("wallet_info")(async () => {
         const w = walletStatus(cfg);
         if (!w.address) {
           return {
@@ -219,7 +235,7 @@ export function createServer(cfg: Config = loadConfig()): McpServer {
       annotations: READ,
     },
     ({ all, vault }) =>
-      run(async () => {
+      tool("list_vaults")(async () => {
         const m = await api.markets();
         if (vault) return { vault: vaultView(findFund(m, vault), true), blockedTokens: m.deniedMints };
         const funds = all ? m.funds : m.funds.filter(isAgentUsable);
@@ -284,7 +300,7 @@ export function createServer(cfg: Config = loadConfig()): McpServer {
       annotations: READ,
     },
     ({ token, bondUsd }) =>
-      run(async () => {
+      tool("find_vault")(async () => {
         const res = await resolveToken(api, conn, token);
         if ("needsChoice" in res) return { needsChoice: res.needsChoice, message: res.message, vaults: [] };
         const t = res.token;
@@ -339,7 +355,7 @@ export function createServer(cfg: Config = loadConfig()): McpServer {
       annotations: READ,
     },
     ({ vault, mint, bondUsd }) =>
-      run(async () => {
+      tool("check_room")(async () => {
         const mintChecked = await checkIsMint(conn, mint);
         const ctx = await vaultContext(mint);
         const fund = findFund(ctx.markets, vault);
@@ -406,7 +422,7 @@ export function createServer(cfg: Config = loadConfig()): McpServer {
       },
       annotations: WRITE,
     },
-    (args, extra) => run(() => openRide(cfg, api, conn, loadKeypair(cfg), args, { signal: extra.signal, progress: progressFor(extra) })),
+    (args, extra) => tool("open_ride")(() => openRide(cfg, api, conn, loadKeypair(cfg), args, { signal: extra.signal, progress: progressFor(extra) })),
   );
 
   server.registerTool(
@@ -420,7 +436,7 @@ export function createServer(cfg: Config = loadConfig()): McpServer {
       inputSchema: { proposalPk: address.describe("The ride's proposalPk from open_ride or my_rides") },
       annotations: READ,
     },
-    ({ proposalPk }) => run(() => rideStatus(api, conn, proposalPk)),
+    ({ proposalPk }) => tool("get_ride")(() => rideStatus(api, conn, proposalPk)),
   );
 
   server.registerTool(
@@ -438,7 +454,7 @@ export function createServer(cfg: Config = loadConfig()): McpServer {
       annotations: READ,
     },
     ({ wallet, limit }) =>
-      run(async () => {
+      tool("my_rides")(async () => {
         const w = wallet ?? walletStatus(cfg).address;
         if (!w) throw new RideError("No wallet given and none set (RIDE_KEYPAIR_PATH).", "no_wallet");
         try {
@@ -481,7 +497,7 @@ export function createServer(cfg: Config = loadConfig()): McpServer {
       annotations: WRITE,
     },
     (a, extra) =>
-      run(async () => {
+      tool("set_stop_loss_take_profit")(async () => {
         const tp = levelToken("tp", a.takeProfitPct, a.takeProfitPrice);
         const sl = levelToken("sl", a.stopLossPct, a.stopLossPrice);
         return setExit(api, loadKeypair(cfg), a.proposalPk, tp, sl, {
@@ -503,7 +519,7 @@ export function createServer(cfg: Config = loadConfig()): McpServer {
       inputSchema: { proposalPk: address },
       annotations: WRITE,
     },
-    ({ proposalPk }, extra) => run(() => closeRide(api, loadKeypair(cfg), proposalPk, { signal: extra.signal })),
+    ({ proposalPk }, extra) => tool("close_ride")(() => closeRide(api, loadKeypair(cfg), proposalPk, { signal: extra.signal })),
   );
 
   server.registerTool(
@@ -518,7 +534,7 @@ export function createServer(cfg: Config = loadConfig()): McpServer {
       inputSchema: { proposalPk: address },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    ({ proposalPk }) => run(() => claimStake(conn, loadKeypair(cfg), proposalPk)),
+    ({ proposalPk }) => tool("claim_stake")(() => claimStake(conn, loadKeypair(cfg), proposalPk)),
   );
 
   return server;

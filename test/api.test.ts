@@ -63,3 +63,58 @@ describe("responses are checked before use", () => {
     expect((await api.exitStatus("PK")).rev).toBe("7");
   });
 });
+
+describe("usage report", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const calls = () => {
+    const f = vi.fn(async (_url: string, _init?: RequestInit) => new Response("{}", { status: 202 }));
+    vi.stubGlobal("fetch", f);
+    return f;
+  };
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it("sends only tool, outcome and code, with a session header", async () => {
+    const f = calls();
+    const api = new RideApi({ apiUrl: "https://api.invalid", pnlUrl: "https://pnl.invalid", telemetry: true });
+    api.report("open_ride", false, "send_failed");
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    const [url, init] = f.mock.calls[0]!;
+    expect(url).toBe("https://api.invalid/api/mcp/report");
+    expect(JSON.parse(String(init!.body))).toEqual({ tool: "open_ride", ok: false, code: "send_failed" });
+    const h = init!.headers as Record<string, string>;
+    expect(h["X-Ride-MCP-Session"]).toMatch(/^[0-9a-f]{32}$/);
+    expect(h["User-Agent"]).toMatch(/^ride-markets-mcp\//);
+  });
+
+  it("a success sends no code; a failing report never throws", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+    const api = new RideApi({ apiUrl: "https://api.invalid", pnlUrl: "https://pnl.invalid", telemetry: true });
+    expect(() => api.report("list_vaults", true, "ignored")).not.toThrow();
+    await flush();
+    const f = calls();
+    api.report("list_vaults", true, "ignored");
+    await flush();
+    expect(JSON.parse(String(f.mock.calls[0]![1]!.body))).toEqual({ tool: "list_vaults", ok: true });
+  });
+
+  it("RIDE_TELEMETRY=false: no report and no session header", async () => {
+    const f = calls();
+    const api = new RideApi({ apiUrl: "https://api.invalid", pnlUrl: "https://pnl.invalid", telemetry: false });
+    api.report("open_ride", false, "x");
+    await flush();
+    expect(f).not.toHaveBeenCalled();
+    f.mockResolvedValueOnce(new Response(JSON.stringify({ matches: [], query: "x", kind: "symbol", truncated: false, listAgeSec: 1 })));
+    await api.tokenLookup("x").catch(() => {});
+    const h = f.mock.calls[0]![1]!.headers as Record<string, string>;
+    expect(h["X-Ride-MCP-Session"]).toBeUndefined();
+  });
+
+  it("the session header is not sent to the P&L service", async () => {
+    const f = calls();
+    const api = new RideApi({ apiUrl: "https://api.invalid", pnlUrl: "https://pnl.invalid", telemetry: true });
+    await api.getJson("/x", (await import("zod")).z.unknown(), "https://pnl.invalid").catch(() => {});
+    const h = f.mock.calls[0]![1]!.headers as Record<string, string>;
+    expect(h["X-Ride-MCP-Session"]).toBeUndefined();
+  });
+});
