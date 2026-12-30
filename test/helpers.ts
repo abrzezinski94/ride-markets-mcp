@@ -17,6 +17,7 @@ export const testConfig = (over: Partial<Config> = {}): Config => ({
   maxBondUsd: 50,
   maxTradeUsd: 100,
   minSol: 0.03,
+  telemetry: false,
   ...over,
 });
 
